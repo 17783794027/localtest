@@ -1,0 +1,6 @@
+flask>=3.0
+pandas>=2.0
+numpy>=1.24
+akshare>=1.14
+requests>=2.28
+python-dotenv>=1.0

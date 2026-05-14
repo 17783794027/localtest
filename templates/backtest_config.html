@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}新建回测{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2>新建回测</h2>
+    <a href="/" class="btn btn-secondary">← 返回</a>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-title">回测参数</div>
+        <form id="bt-form" style="margin-top:12px;">
+            <div class="form-group">
+                <label>开始日期</label>
+                <input type="date" id="start" value="2023-01-01">
+            </div>
+            <div class="form-group">
+                <label>结束日期</label>
+                <input type="date" id="end" value="2025-12-31">
+            </div>
+            <div class="form-group">
+                <label>初始资金</label>
+                <input type="number" id="capital" value="1000000" step="100000">
+            </div>
+            <div class="form-group">
+                <label>持有ETF数量</label>
+                <input type="number" id="holdings" value="1" min="1" max="10">
+            </div>
+            <div class="form-group">
+                <label>动量回看天数</label>
+                <input type="number" id="lookback" value="25" min="10" max="120">
+            </div>
+            <button type="submit" class="btn btn-primary btn-full" id="btn-run">🚀 运行回测</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="card-title">选择ETF</div>
+        <div style="margin-top:12px;">
+            <div class="form-group">
+                <input type="text" id="etf-search" placeholder="搜索ETF代码或名称..." oninput="filterEtf()">
+            </div>
+            <div style="max-height:450px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:8px;" id="etf-list">
+                <div class="loading">加载ETF列表...</div>
+            </div>
+            <div style="margin-top:8px;display:flex;gap:8px;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="selectAll()">全选</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="deselectAll()">清空</button>
+                <span id="selected-count" style="color:var(--text-muted);font-size:12px;line-height:28px;"></span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allEtfs = [];
+let selectedEtfs = new Set();
+
+async function loadEtf() {
+    const data = await api('/api/etf/list');
+    allEtfs = data;
+    renderEtf();
+}
+
+function renderEtf(filter='') {
+    const container = document.getElementById('etf-list');
+    const kw = filter.toLowerCase();
+    const filtered = allEtfs.filter(e =>
+        e.code.includes(kw) || e.name.includes(kw) || (!kw)
+    );
+    container.innerHTML = filtered.map(e =>
+        `<label style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:4px;cursor:pointer;font-size:13px;hover:background:var(--bg-hover);"
+            onmouseenter="this.style.background='var(--bg-hover)'" onmouseleave="this.style.background='transparent'">
+            <input type="checkbox" value="${e.code}" ${selectedEtfs.has(e.code) ? 'checked' : ''}
+                onchange="toggleEtf('${e.code}')">
+            <span style="color:var(--text-muted)">${e.code}</span>
+            <span>${e.name}</span>
+        </label>`
+    ).join('');
+    document.getElementById('selected-count').textContent = `已选 ${selectedEtfs.size} 只`;
+}
+
+function filterEtf() {
+    renderEtf(document.getElementById('etf-search').value);
+}
+
+function toggleEtf(code) {
+    if (selectedEtfs.has(code)) selectedEtfs.delete(code);
+    else selectedEtfs.add(code);
+    document.getElementById('selected-count').textContent = `已选 ${selectedEtfs.size} 只`;
+}
+
+function selectAll() {
+    allEtfs.forEach(e => selectedEtfs.add(e.code));
+    renderEtf(document.getElementById('etf-search').value);
+}
+
+function deselectAll() {
+    selectedEtfs.clear();
+    renderEtf(document.getElementById('etf-search').value);
+}
+
+document.getElementById('bt-form').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    if (selectedEtfs.size === 0) { showToast('请至少选择一只ETF', 'error'); return; }
+    const btn = document.getElementById('btn-run');
+    btn.disabled = true; btn.textContent = '回测运行中...';
+
+    const data = await api('/api/backtest/run', {
+        method:'POST', body: JSON.stringify({
+            codes: [...selectedEtfs],
+            start: document.getElementById('start').value,
+            end: document.getElementById('end').value,
+            capital: parseFloat(document.getElementById('capital').value),
+            holdings: parseInt(document.getElementById('holdings').value),
+            lookback: parseInt(document.getElementById('lookback').value),
+        }),
+    });
+
+    btn.disabled = false; btn.textContent = '🚀 运行回测';
+    if (data.backtest_id) {
+        window.location.href = `/backtest/${data.backtest_id}/running`;
+    }
+});
+
+loadEtf();
+</script>
+{% endblock %}

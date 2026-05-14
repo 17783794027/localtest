@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}回测结果{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2>回测结果</h2>
+    <div style="display:flex;gap:8px;">
+        <a href="/" class="btn btn-secondary">← 返回</a>
+        <a href="/backtest/new" class="btn btn-primary">+ 新建</a>
+    </div>
+</div>
+
+<div id="result-area">
+    <div class="card" style="text-align:center;padding:60px;"><div class="loading">加载中...</div></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const BID = '{{ bid }}';
+let equityChart = null, monthlyChart = null;
+
+async function loadResult() {
+    const r = await api(`/api/backtest/${BID}/result`);
+    if (r.error) {
+        document.getElementById('result-area').innerHTML =
+            `<div class="card" style="text-align:center;padding:60px;color:var(--danger);">
+            <div style="font-size:48px;margin-bottom:16px;">❌</div>
+            <h3>${r.error}</h3></div>`;
+        return;
+    }
+
+    const m = r.metrics || {};
+    let html = `
+    <div class="grid-4">
+        <div class="card"><div class="card-title">总收益率</div>
+            <div class="card-value ${m.total_return_pct > 0 ? 'positive' : 'negative'}">${m.total_return_pct || 0}%</div></div>
+        <div class="card"><div class="card-title">年化收益</div>
+            <div class="card-value ${m.annual_return_pct > 0 ? 'positive' : 'negative'}">${m.annual_return_pct || 0}%</div></div>
+        <div class="card"><div class="card-title">最大回撤</div>
+            <div class="card-value negative">${m.max_drawdown_pct || 0}%</div></div>
+        <div class="card"><div class="card-title">夏普比率</div>
+            <div class="card-value">${m.sharpe || 0}</div></div>
+    </div>
+    <div class="grid-4">
+        <div class="card"><div class="card-title">胜率</div>
+            <div class="card-value">${m.win_rate_pct || 0}%</div></div>
+        <div class="card"><div class="card-title">交易次数</div>
+            <div class="card-value">${m.total_trades || 0}</div></div>
+        <div class="card"><div class="card-title">盈亏比</div>
+            <div class="card-value">${m.profit_factor || 0}</div></div>
+        <div class="card"><div class="card-title">最终权益</div>
+            <div class="card-value">${(r.final_value || 0).toLocaleString()}</div></div>
+    </div>
+    <div class="grid-2">
+        <div class="card">
+            <div class="card-title">收益曲线</div>
+            <canvas id="chart-equity" height="300"></canvas>
+        </div>
+        <div class="card">
+            <div class="card-title">月度收益 (%)</div>
+            <canvas id="chart-monthly" height="300"></canvas>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+            <span>交易明细 (${(r.trades||[]).length} 笔)</span>
+            <a href="/api/backtest/${BID}/csv" class="btn btn-secondary btn-sm">导出CSV</a>
+        </div>
+        <div style="max-height:400px;overflow-y:auto;">
+        <table>
+            <tr><th>日期</th><th>方向</th><th>ETF</th><th>数量</th><th>价格</th><th>金额</th></tr>
+            ${(r.trades||[]).slice(-100).reverse().map(t =>
+                `<tr><td>${t.date}</td>
+                    <td style="color:${t.type==='buy'?'var(--success)':'var(--danger)'}">${t.type==='buy'?'买入':'卖出'}</td>
+                    <td>${t.etf}</td>
+                    <td>${t.shares}</td>
+                    <td>${t.price}</td>
+                    <td>${(t.value||0).toFixed(0)}</td></tr>`
+            ).join('')}
+        </table>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-title">配置参数</div>
+        <pre style="font-size:12px;color:var(--text-secondary);">${JSON.stringify(r.config||{}, null, 2)}</pre>
+    </div>`;
+
+    document.getElementById('result-area').innerHTML = html;
+
+    // 收益曲线
+    const eq = r.equity_curve_thinned || [];
+    if (eq.length > 0) {
+        const ctx = document.getElementById('chart-equity').getContext('2d');
+        const baseValue = eq[0].value || r.initial_capital || 1000000;
+        equityChart = new Chart(ctx, {
+            type:'line', data:{
+                labels: eq.map(p=>p.date),
+                datasets: [{
+                    label: '权益',
+                    data: eq.map(p=>p.value),
+                    borderColor: '#4f8cff',
+                    backgroundColor: 'rgba(79,140,255,0.1)',
+                    fill: true, tension:0.1, borderWidth:2, pointRadius:0,
+                }]
+            },
+            options: {
+                responsive:true, maintainAspectRatio:false,
+                plugins:{legend:{display:false}},
+                scales:{
+                    x:{ticks:{color:'#5f6577', maxTicksLimit:10}},
+                    y:{ticks:{color:'#5f6577', callback:v=>v.toLocaleString()}},
+                }
+            }
+        });
+    }
+
+    // 月度收益
+    const monthly = m.monthly_returns || [];
+    if (monthly.length > 0) {
+        const ctx2 = document.getElementById('chart-monthly').getContext('2d');
+        const colors = monthly.map(r => r.return > 0 ? '#34d399' : '#f87171');
+        monthlyChart = new Chart(ctx2, {
+            type:'bar', data:{
+                labels: monthly.map(r=>r.month),
+                datasets: [{
+                    label: '月度收益 %',
+                    data: monthly.map(r=>r.return),
+                    backgroundColor: colors,
+                    borderWidth: 0,
+                    borderRadius: 2,
+                }]
+            },
+            options: {
+                responsive:true, maintainAspectRatio:false,
+                plugins:{legend:{display:false}},
+                scales:{
+                    x:{ticks:{color:'#5f6577', maxTicksLimit:12}},
+                    y:{ticks:{color:'#5f6577', callback:v=>v+'%'}},
+                }
+            }
+        });
+    }
+}
+
+loadResult();
+</script>
+{% endblock %}

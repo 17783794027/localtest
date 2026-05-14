@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}回测列表{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2>回测记录</h2>
+    <a href="/backtest/new" class="btn btn-primary">+ 新建回测</a>
+</div>
+
+<div class="card">
+    <div class="table-wrap" id="bt-table"><div class="loading">加载中...</div></div>
+</div>
+
+<div class="card" id="compare-section" style="display:none;">
+    <div class="card-title">回测对比</div>
+    <canvas id="compare-chart" height="300"></canvas>
+    <div id="compare-metrics" style="margin-top:16px;"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allResults = [];
+let compareChart = null;
+
+async function loadList() {
+    const data = await api('/api/backtest/list');
+    allResults = data;
+    let html = `<table>
+        <tr><th><input type="checkbox" onchange="toggleAll(this)"></th>
+            <th>时间</th><th>策略</th><th>ETF数</th><th>回看天数</th>
+            <th>总收益</th><th>年化</th><th>最大回撤</th><th>夏普</th>
+            <th><th></tr>`;
+    if (data.length === 0) html += '<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:40px;">暂无回测记录，点击上方"新建回测"开始</td></tr>';
+    data.forEach(r => {
+        const m = r.metrics || {};
+        html += `<tr>
+            <td><input type="checkbox" class="compare-cb" value="${r.id}"></td>
+            <td>${(r.timestamp||'').slice(0,16).replace('T',' ')}</td>
+            <td><a href="/backtest/${r.id}">${r.name || r.id}</a></td>
+            <td>${(r.config||{}).codes ? (r.config.codes.length) : '-'}</td>
+            <td>${(r.config||{}).lookback || '-'}</td>
+            <td class="${m.total_return_pct > 0 ? 'card-value positive' : (m.total_return_pct < 0 ? 'card-value negative' : '')}" style="font-size:14px;">${m.total_return_pct || 0}%</td>
+            <td class="${m.annual_return_pct > 0 ? 'positive' : (m.annual_return_pct < 0 ? 'negative' : '')}" style="font-size:14px;">${m.annual_return_pct || 0}%</td>
+            <td class="negative" style="font-size:14px;">${m.max_drawdown_pct || 0}%</td>
+            <td style="font-size:14px;">${m.sharpe || 0}</td>
+            <td><a href="/backtest/${r.id}" class="btn btn-secondary btn-sm">详情</a></td>
+        </tr>`;
+    });
+    html += '</table>';
+    document.getElementById('bt-table').innerHTML = html;
+}
+
+function toggleAll(cb) {
+    document.querySelectorAll('.compare-cb').forEach(c => c.checked = cb.checked);
+}
+
+async function compareSelected() {
+    const selected = [...document.querySelectorAll('.compare-cb:checked')].map(c => c.value);
+    if (selected.length < 2) { showToast('请选择至少2个回测进行对比', 'error'); return; }
+    document.getElementById('compare-section').style.display = 'block';
+    const data = await api('/api/backtest/compare', {method:'POST', body:JSON.stringify({bids: selected})});
+
+    // 图表
+    const ctx = document.getElementById('compare-chart').getContext('2d');
+    if (compareChart) compareChart.destroy();
+    const datasets = data.map(r => ({
+        label: r.id.slice(0,6),
+        data: (r.equity_curve_thinned||[]).map(p => ({x:p.date, y:p.value})),
+        borderWidth: 2,
+        tension: 0.1,
+        pointRadius: 0,
+        fill: false,
+    }));
+    compareChart = new Chart(ctx, {type:'line', data:{datasets},
+        options:{responsive:true, maintainAspectRatio:false,
+            plugins:{legend:{position:'top', labels:{color:'#e8eaed'}}},
+            scales:{x:{ticks:{color:'#5f6577'}}, y:{ticks:{color:'#5f6577'}}}}} });
+
+    // 指标对比
+    let html = '<table><tr><th>回测</th><th>总收益</th><th>年化</th><th>回撤</th><th>夏普</th><th>胜率</th></tr>';
+    data.forEach(r => {
+        const m = r.metrics || {};
+        html += `<tr><td>${r.id.slice(0,6)}</td>
+            <td>${m.total_return_pct||0}%</td>
+            <td>${m.annual_return_pct||0}%</td>
+            <td>${m.max_drawdown_pct||0}%</td>
+            <td>${m.sharpe||0}</td>
+            <td>${m.win_rate_pct||0}%</td></tr>`;
+    });
+    html += '</table>';
+    document.getElementById('compare-metrics').innerHTML = html;
+}
+
+loadList();
+</script>
+{% endblock %}

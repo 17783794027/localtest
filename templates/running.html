@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}回测运行中{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h2>回测运行中</h2>
+    <p>ID: {{ bid }}</p>
+</div>
+
+<div class="card" style="text-align:center;padding:60px;">
+    <div style="font-size:48px;margin-bottom:16px;">⏳</div>
+    <h3 style="margin-bottom:8px;">正在下载数据并运行回测...</h3>
+    <p style="color:var(--text-muted);margin-bottom:24px;">通常在 30秒 ~ 2分钟 内完成</p>
+    <div class="card" style="display:inline-block;padding:12px 24px;background:var(--bg-hover);">
+        <span style="font-size:14px;">进度: </span>
+        <span id="progress" style="font-size:14px;font-weight:700;">0%</span>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const BID = '{{ bid }}';
+
+async function poll() {
+    const s = await api(`/api/backtest/${BID}/status`);
+    document.getElementById('progress').textContent = (s.progress || 0) + '%';
+    if (s.status === 'done') {
+        showToast('回测完成！', 'success');
+        window.location.href = `/backtest/${BID}`;
+    } else if (s.status === 'error') {
+        showToast('回测失败: ' + (s.error || ''), 'error');
+        window.location.href = `/backtest/${BID}`;
+    } else {
+        setTimeout(poll, 2000);
+    }
+}
+setTimeout(poll, 1000);
+</script>
+{% endblock %}
